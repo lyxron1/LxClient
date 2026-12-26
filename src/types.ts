@@ -16,7 +16,10 @@ export interface LauncherSettings {
   lastVersion: string;
   aikarFlags: boolean;
   theme: ThemeId;
+  lastLoader: LoaderId;
 }
+
+export type LoaderId = VersionKind;
 
 export interface InstalledVersion {
   id: string;
@@ -94,7 +97,7 @@ export interface LogEvent {
 }
 
 export interface ProgressEvent {
-  type: 'java' | 'classes' | 'assets' | 'natives';
+  type: 'loader' | 'java' | 'classes' | 'assets' | 'launch';
   task: number;
   total: number;
   message: string;

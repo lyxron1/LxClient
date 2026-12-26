@@ -1,6 +1,5 @@
 use crate::models::{InstalledVersion, LauncherSettings};
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use sysinfo::System;
@@ -58,6 +57,7 @@ pub fn default_settings() -> LauncherSettings {
         last_version: "1.20.4".to_string(),
         aikar_flags: false,
         theme: "purple".to_string(),
+        last_loader: "vanilla".to_string(),
     }
 }
 
@@ -122,34 +122,29 @@ pub fn initialize_game_directory(game_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Çok oyunculu uyarısını bir kez kapatır; oyuncunun diğer ayarlarına dokunmaz.
 pub fn ensure_multiplayer_unlocked(game_dir: &Path) {
-    let _ = fs::create_dir_all(game_dir);
     let options_path = game_dir.join("options.txt");
-    let mut map: BTreeMap<String, String> = BTreeMap::new();
-
-    if let Ok(content) = fs::read_to_string(&options_path) {
-        for line in content.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
+    let Ok(mut content) = fs::read_to_string(&options_path) else {
+        return;
+    };
+    let mut changed = false;
+    for (key, value) in [("skipMultiplayerWarning", "true"), ("joinedFirstServer", "true")] {
+        if !content.lines().any(|l| l.starts_with(&format!("{}:", key))) {
+            if !content.ends_with('\n') {
+                content.push('\n');
             }
-            if let Some((k, v)) = trimmed.split_once(':') {
-                map.insert(k.trim().to_string(), v.trim().to_string());
-            }
+            content.push_str(&format!("{}:{}\n", key, value));
+            changed = true;
         }
     }
-
-    map.insert("isDemoUser".to_string(), "false".to_string());
-    map.insert("joinedFirstServer".to_string(), "true".to_string());
-    map.insert("skipMultiplayerWarning".to_string(), "true".to_string());
-    map.insert("chatVisibility".to_string(), "0".to_string());
-    map.insert("realmsNotifications".to_string(), "false".to_string());
-
-    let mut out = String::new();
-    for (k, v) in map {
-        out.push_str(&format!("{}:{}\n", k, v));
+    if changed {
+        let _ = fs::write(&options_path, content);
     }
-    let _ = fs::write(&options_path, out);
+}
+
+pub fn is_loader(kind: &str) -> bool {
+    matches!(kind, "fabric" | "forge" | "neoforge" | "quilt")
 }
 
 fn detect_version_kind(ver_id: &str, json: &Value) -> String {

@@ -200,7 +200,6 @@ export const VersionsTab: React.FC<VersionsTabProps> = ({
                     disabled={launchState !== 'idle'}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onSelectVersion(item.id);
                       onLaunchVersion(item.id);
                     }}
                     className="px-3.5 py-2 rounded-xl lx-btn-primary text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"

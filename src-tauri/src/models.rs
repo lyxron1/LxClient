@@ -4,6 +4,10 @@ fn default_theme() -> String {
     "purple".to_string()
 }
 
+fn default_loader() -> String {
+    "vanilla".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LauncherSettings {
@@ -19,6 +23,8 @@ pub struct LauncherSettings {
     pub aikar_flags: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_loader")]
+    pub last_loader: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +107,7 @@ pub struct ModItem {
 pub struct LaunchConfig {
     pub username: String,
     pub version: String,
+    pub loader: Option<String>,
     pub memory_max: u64,
     pub game_directory: Option<String>,
     pub resolution_width: Option<u32>,

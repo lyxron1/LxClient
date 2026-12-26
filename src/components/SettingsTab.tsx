@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import {
   FolderOpen,
@@ -17,6 +17,8 @@ import { LauncherSettings, ThemeId } from '../types';
 interface SettingsTabProps {
   settings: LauncherSettings;
   totalMemMb: number;
+  username: string;
+  onUsernameChange: (name: string) => void;
   onSave: (updated: LauncherSettings) => Promise<void>;
   onReset: () => Promise<void>;
   onInstantThemeChange: (theme: ThemeId) => void;
@@ -27,16 +29,25 @@ type SettingsCategory = 'appearance' | 'general' | 'minecraft' | 'java' | 'advan
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   settings,
   totalMemMb,
+  username,
+  onUsernameChange,
   onSave,
   onReset,
   onInstantThemeChange,
 }) => {
   const [draft, setDraft] = useState<LauncherSettings>(settings);
-  const [category, setCategory] = useState<SettingsCategory>('appearance');
+  const [category, setCategory] = useState<SettingsCategory>('general');
   const [savedToast, setSavedToast] = useState(false);
 
+  const previous = useRef(settings);
   useEffect(() => {
-    setDraft(settings);
+    // Yalnızca dışarıda gerçekten değişen alanları taslağa işle
+    const before = previous.current;
+    previous.current = settings;
+    const changed = Object.fromEntries(
+      Object.entries(settings).filter(([k, v]) => before[k as keyof LauncherSettings] !== v)
+    );
+    setDraft((d) => ({ ...d, ...changed }));
   }, [settings]);
 
   const handleBrowseGameDir = async () => {
@@ -233,6 +244,26 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       )}
 
       {/* 2. Genel Ayarlar */}
+      {category === 'general' && (
+        <div className="rounded-2xl lx-card p-5 space-y-3">
+          <label htmlFor="lx-username" className="block text-sm font-semibold text-zinc-100">
+            Kullanıcı adı
+          </label>
+          <p className="text-xs text-zinc-400">
+            Uygulama simgesi bu adın skin kafası olur. Otomatik kaydedilir.
+          </p>
+          <input
+            id="lx-username"
+            type="text"
+            value={username}
+            maxLength={16}
+            onChange={(e) => onUsernameChange(e.target.value.replace(/[^A-Za-z0-9_]/g, ''))}
+            placeholder="Kullanıcı adı..."
+            className="w-full h-10 px-3.5 rounded-xl lx-input text-xs text-zinc-200"
+          />
+        </div>
+      )}
+
       {category === 'general' && (
         <div className="rounded-2xl lx-card p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">

@@ -1,11 +1,12 @@
 mod java;
 mod launcher;
+mod loaders;
 mod models;
 mod mods;
 mod settings;
 
 use crate::java::{ensure_java_runtime, get_system_java_info};
-use crate::launcher::{fetch_mojang_manifest, launch_minecraft};
+use crate::launcher::{fetch_mojang_manifest, launch_minecraft, stop_launch};
 use crate::models::{
     ActionResult, InstalledVersion, JavaInfo, LaunchConfig, LauncherSettings, LogEvent,
     ModItem, MojangVersion, RuntimeStats, ScreenshotItem, SystemInfo,
@@ -26,7 +27,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use sysinfo::System;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Semaphore;
 
 struct AppState {
@@ -172,10 +174,13 @@ fn open_special_folder(state: State<AppState>, folder_type: String) -> ActionRes
         .unwrap_or_else(|_| get_default_game_dir());
     let _ = initialize_game_directory(&root);
 
-    let target = if folder_type == "root" {
-        root
-    } else {
-        root.join(&folder_type)
+    let target = match folder_type.as_str() {
+        "root" => root,
+        "mods" | "shaderpacks" | "resourcepacks" | "saves" => {
+            root.join(&folder_type)
+        }
+        "screenshots" => root.join("screenshots"),
+        _ => root,
     };
 
     if !target.exists() {
@@ -225,15 +230,11 @@ fn get_screenshots(state: State<AppState>) -> Vec<ScreenshotItem> {
         .lock()
         .map(|g| g.clone())
         .unwrap_or_else(|_| get_default_game_dir());
-    let dir = root.join("screenshots");
-    if !dir.exists() {
-        let _ = fs::create_dir_all(&dir);
-        return Vec::new();
+    let mut dirs = vec![root.join("screenshots")];
+    if let Ok(instances) = fs::read_dir(root.join("instances")) {
+        dirs.extend(instances.flatten().map(|e| e.path().join("screenshots")));
     }
-
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Vec::new();
-    };
+    let entries = dirs.iter().filter_map(|d| fs::read_dir(d).ok()).flatten();
 
     let mut items = Vec::new();
     for entry in entries.flatten() {
@@ -481,25 +482,17 @@ fn copy_screenshot_to_clipboard(file_path: String) -> ActionResult {
     }
 }
 
+// Windows'un normal Gezgin tarzı seçim penceresi, launcher'a bağlı açılır
 #[tauri::command]
-async fn select_game_dir() -> Option<String> {
-    tokio::task::spawn_blocking(|| {
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Minecraft Oyun Klasörünü Seçin'; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }";
-            let out = Command::new("powershell")
-                .args(["-NoProfile", "-STA", "-Command", script])
-                .creation_flags(0x08000000)
-                .output()
-                .ok()?;
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if s.is_empty() { None } else { Some(s) }
-        }
-        #[cfg(not(windows))]
-        {
-            None
-        }
+async fn select_game_dir(app: AppHandle, window: WebviewWindow) -> Option<String> {
+    tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Minecraft oyun klasörünü seç")
+            .blocking_pick_folder()
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().to_string())
     })
     .await
     .ok()
@@ -507,24 +500,16 @@ async fn select_game_dir() -> Option<String> {
 }
 
 #[tauri::command]
-async fn select_java_path() -> Option<String> {
-    tokio::task::spawn_blocking(|| {
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Java Yürütülebilir Dosyasını (javaw.exe) Seçin'; $d.Filter = 'Java Executable (*.exe)|*.exe|All Files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }";
-            let out = Command::new("powershell")
-                .args(["-NoProfile", "-STA", "-Command", script])
-                .creation_flags(0x08000000)
-                .output()
-                .ok()?;
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if s.is_empty() { None } else { Some(s) }
-        }
-        #[cfg(not(windows))]
-        {
-            None
-        }
+async fn select_java_path(app: AppHandle, window: WebviewWindow) -> Option<String> {
+    tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("javaw.exe dosyasını seç")
+            .add_filter("Java", &["exe"])
+            .blocking_pick_file()
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().to_string())
     })
     .await
     .ok()
@@ -614,34 +599,31 @@ fn install_mods_from_paths(state: State<AppState>, paths: Vec<String>) -> Action
 }
 
 #[tauri::command]
-async fn select_and_install_mods(state: State<'_, AppState>) -> Result<ActionResult, String> {
+async fn select_and_install_mods(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
     let root = state
         .active_game_dir
         .lock()
         .map(|g| g.clone())
         .unwrap_or_else(|_| get_default_game_dir());
 
-    let selected_paths = tokio::task::spawn_blocking(|| {
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Yüklenecek Mod Dosyalarını Seçin (.jar)'; $d.Filter = 'Minecraft Mods (*.jar)|*.jar'; $d.Multiselect = $true; if ($d.ShowDialog() -eq 'OK') { $d.FileNames | ForEach-Object { Write-Output $_ } }";
-            let out = Command::new("powershell")
-                .args(["-NoProfile", "-STA", "-Command", script])
-                .creation_flags(0x08000000)
-                .output()
-                .ok()?;
-            let paths: Vec<String> = String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect();
-            Some(paths)
-        }
-        #[cfg(not(windows))]
-        {
-            None::<Vec<String>>
-        }
+    let selected_paths = tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Mod dosyalarını seç (.jar)")
+            .add_filter("Minecraft modu", &["jar"])
+            .blocking_pick_files()
+            .map(|files| {
+                files
+                    .into_iter()
+                    .filter_map(|p| p.into_path().ok())
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect::<Vec<String>>()
+            })
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -684,12 +666,42 @@ async fn check_java(app: AppHandle, requested_major: Option<u32>) -> Result<Java
     ensure_java_runtime(&app, &client, None, requested_major.unwrap_or(21)).await
 }
 
+/// Kullanıcı adının skin kafasını indirir, pencere simgesi yapar ve arayüze döndürür.
+#[tauri::command]
+async fn set_player_icon(window: WebviewWindow, username: String) -> Result<String, String> {
+    let name = username.trim();
+    if name.is_empty() || name.len() > 16 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err("Geçersiz kullanıcı adı".to_string());
+    }
+    let bytes = reqwest::get(format!("https://minotar.net/helm/{}/128.png", name))
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?
+        .bytes()
+        .await
+        .map_err(|e| e.to_string())?;
+    let rgba = image::load_from_memory(&bytes).map_err(|e| e.to_string())?.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    window
+        .set_icon(tauri::image::Image::new_owned(rgba.into_raw(), w, h))
+        .map_err(|e| e.to_string())?;
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(format!("data:image/png;base64,{}", data))
+}
+
 #[tauri::command]
 async fn launch_game(app: AppHandle, config: LaunchConfig) -> ActionResult {
     match launch_minecraft(app.clone(), config).await {
-        Ok(_) => ActionResult {
+        Ok(true) => ActionResult {
             success: true,
             message: Some("Oyun başlatıldı".to_string()),
+            error: None,
+        },
+        // İptal: hata gösterilmez
+        Ok(false) => ActionResult {
+            success: false,
+            message: None,
             error: None,
         },
         Err(err) => {
@@ -710,6 +722,11 @@ async fn launch_game(app: AppHandle, config: LaunchConfig) -> ActionResult {
     }
 }
 
+#[tauri::command]
+fn stop_game() {
+    stop_launch();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial_settings = load_settings();
@@ -720,6 +737,7 @@ pub fn run() {
     sys.refresh_memory();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             active_game_dir: Mutex::new(initial_dir),
             mojang_cache: Mutex::new(None),
@@ -747,7 +765,9 @@ pub fn run() {
             install_mods_from_paths,
             select_and_install_mods,
             check_java,
-            launch_game
+            launch_game,
+            stop_game,
+            set_player_icon
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

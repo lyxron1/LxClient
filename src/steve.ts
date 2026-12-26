@@ -1,0 +1,2 @@
+export const STEVE_FALLBACK_URI =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%234a3219' d='M0 0h8v2H0zM0 2h1v1H0zm7 0h1v1H7z'/%3E%3Cpath fill='%23cbb38b' d='M1 2h6v1H1zM0 3h8v3H0z'/%3E%3Cpath fill='%23ffffff' d='M1 4h1v1H1zm4 0h1v1H5z'/%3E%3Cpath fill='%232c1b77' d='M2 4h1v1H2zm4 0h1v1H6z'/%3E%3Cpath fill='%23875638' d='M3 5h2v1H3z'/%3E%3Cpath fill='%23442113' d='M2 6h4v1H2z'/%3E%3Cpath fill='%23875638' d='M1 7h6v1H1z'/%3E%3C/svg%3E";

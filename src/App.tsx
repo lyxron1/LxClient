@@ -12,7 +12,6 @@ import { SettingsTab } from './components/SettingsTab';
 import {
   ActionResult,
   InstalledVersion,
-  JavaInfo,
   LauncherSettings,
   LogEntry,
   LogEvent,
@@ -21,7 +20,10 @@ import {
   SystemInfo,
   TabId,
   ThemeId,
+  LoaderId,
 } from './types';
+import { diagnoseCrash } from './crash';
+import { STEVE_FALLBACK_URI } from './steve';
 
 const TAB_LABELS: Record<TabId, string> = {
   dashboard: 'Ana Sayfa',
@@ -44,13 +46,13 @@ const DEFAULT_SETTINGS: LauncherSettings = {
   lastVersion: '1.20.4',
   aikarFlags: false,
   theme: 'purple',
+  lastLoader: 'vanilla',
 };
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [settings, setSettings] = useState<LauncherSettings>(DEFAULT_SETTINGS);
   const [totalMemMb, setTotalMemMb] = useState<number>(8192);
-  const [systemJava, setSystemJava] = useState<JavaInfo | null>(null);
   const [installedVersions, setInstalledVersions] = useState<InstalledVersion[]>([]);
   const [mojangVersions, setMojangVersions] = useState<MojangVersion[]>([]);
   const [username, setUsername] = useState<string>('');
@@ -58,6 +60,25 @@ export const App: React.FC = () => {
   const [launchState, setLaunchState] = useState<'idle' | 'preparing' | 'running'>('idle');
   const [progressPercent, setProgressPercent] = useState<number>(0);
   const [progressMessage, setProgressMessage] = useState<string>('');
+  const [progressStage, setProgressStage] = useState<ProgressEvent['type'] | null>(null);
+  const [loader, setLoader] = useState<LoaderId>('vanilla');
+  const [problem, setProblem] = useState<string | null>(null);
+  const recentLines = useRef<string[]>([]);
+  const [headUrl, setHeadUrl] = useState(STEVE_FALLBACK_URI);
+
+  // Kullanıcı adı değişince kafa simgesini yenile
+  useEffect(() => {
+    let stale = false;
+    const timer = setTimeout(() => {
+      invoke<string>('set_player_icon', { username })
+        .then((url) => !stale && setHeadUrl(url))
+        .catch(() => !stale && setHeadUrl(STEVE_FALLBACK_URI));
+    }, 500);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [username]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const logIdRef = useRef(1);
 
@@ -68,6 +89,7 @@ export const App: React.FC = () => {
 
   const appendLog = useCallback((type: LogEvent['type'], text: string) => {
     if (!text) return;
+    recentLines.current = [...recentLines.current.slice(-300), text];
     const now = new Date().toLocaleTimeString('tr-TR');
     setLogs((prev) => {
       const next = [...prev, { id: logIdRef.current++, type, text, timestamp: now }];
@@ -92,9 +114,9 @@ export const App: React.FC = () => {
         const info = await invoke<SystemInfo>('get_system_info');
         setTotalMemMb(info.totalMemMb);
         setSettings(info.settings);
-        setSystemJava(info.systemJava);
         setInstalledVersions(info.installedVersions);
         setUsername(info.settings.lastUsername || '');
+        setLoader(info.settings.lastLoader || 'vanilla');
         setSelectedVersion(
           info.settings.lastVersion ||
             info.installedVersions[0]?.id ||
@@ -128,7 +150,8 @@ export const App: React.FC = () => {
 
     unlisteners.push(
       listen<ProgressEvent>('launcher-progress', (e) => {
-        const { task, total, message } = e.payload;
+        const { task, total, message, type } = e.payload;
+        setProgressStage(type);
         const pct = total > 0 ? Math.min(100, Math.round((task / total) * 100)) : 0;
         setProgressPercent(pct);
         if (message) setProgressMessage(message);
@@ -145,7 +168,8 @@ export const App: React.FC = () => {
       listen('launcher-started', () => {
         setLaunchState('running');
         setProgressPercent(100);
-        setProgressMessage('Minecraft başlatıldı!');
+        setProgressStage('launch');
+        setProgressMessage('Minecraft açık');
         appendLog('system', 'Minecraft süreci başlatıldı.');
         refreshInstalledVersions();
       })
@@ -156,6 +180,8 @@ export const App: React.FC = () => {
         setLaunchState('idle');
         setProgressPercent(0);
         setProgressMessage('');
+        setProgressStage(null);
+        if (e.payload !== 0) setProblem(diagnoseCrash(recentLines.current, e.payload));
         appendLog('system', `Minecraft kapandı (Çıkış kodu: ${e.payload}).`);
         refreshInstalledVersions();
       })
@@ -166,6 +192,8 @@ export const App: React.FC = () => {
         setLaunchState('idle');
         setProgressPercent(0);
         setProgressMessage('');
+        setProgressStage(null);
+        setProblem(e.payload);
         appendLog('error', `Hata: ${e.payload}`);
       })
     );
@@ -181,57 +209,81 @@ export const App: React.FC = () => {
     };
   }, [appendLog, refreshInstalledVersions]);
 
-  const handleSelectVersion = (ver: string) => {
-    setSelectedVersion(ver);
-    const updated = { ...settings, lastVersion: ver };
+  // Seçim = Minecraft sürümü + loader
+  const select = (version: string, nextLoader: LoaderId) => {
+    setSelectedVersion(version);
+    setLoader(nextLoader);
+    setProblem(null);
+    const updated = { ...settings, lastVersion: version, lastLoader: nextLoader };
     setSettings(updated);
     invoke('save_settings', { newSettings: updated }).catch(() => {});
   };
 
-  const handleLaunch = async (overrideVersion?: string) => {
-    const targetVersion = overrideVersion || selectedVersion;
-    const cleanUser = username.trim() || 'Oyuncu';
-    if (!username.trim()) {
-      setUsername(cleanUser);
-    }
+  const toSelection = (id: string): [string, LoaderId] => {
+    const profile = installedVersions.find((v) => v.id === id);
+    if (!profile || profile.kind === 'vanilla' || profile.kind === 'custom') return [id, 'vanilla'];
+    return [profile.inheritsFrom || id, profile.kind];
+  };
 
-    const updatedSettings = {
+  const selectedProfileId =
+    installedVersions.find((v) => v.kind === loader && v.inheritsFrom === selectedVersion)?.id ??
+    selectedVersion;
+
+  const launch = async (targetVersion: string, targetLoader: LoaderId) => {
+    if (launchState !== 'idle') return;
+    const cleanUser = username.trim() || 'Oyuncu';
+    if (!username.trim()) setUsername(cleanUser);
+
+    const updated = {
       ...settings,
       lastUsername: cleanUser,
       lastVersion: targetVersion,
+      lastLoader: targetLoader,
     };
-    setSettings(updatedSettings);
-    await invoke('save_settings', { newSettings: updatedSettings }).catch(() => {});
-
+    setSelectedVersion(targetVersion);
+    setLoader(targetLoader);
+    setSettings(updated);
+    setProblem(null);
+    recentLines.current = [];
     setLaunchState('preparing');
-    setProgressPercent(5);
-    setProgressMessage('Oyun dosyaları ve Java doğrulanıyor...');
+    setProgressPercent(0);
+    setProgressStage(null);
+    setProgressMessage('Hazırlanıyor...');
+
+    const reset = () => {
+      setLaunchState('idle');
+      setProgressPercent(0);
+      setProgressStage(null);
+      setProgressMessage('');
+    };
 
     try {
+      await invoke('save_settings', { newSettings: updated });
       const res = await invoke<ActionResult>('launch_game', {
         config: {
           username: cleanUser,
           version: targetVersion,
-          memoryMax: updatedSettings.ram,
-          gameDirectory: updatedSettings.gamePath,
-          resolutionWidth: updatedSettings.resolutionWidth,
-          resolutionHeight: updatedSettings.resolutionHeight,
-          fullscreen: updatedSettings.fullscreen,
-          javaPath: updatedSettings.javaPath,
-          aikarFlags: updatedSettings.aikarFlags,
+          loader: targetLoader,
+          memoryMax: updated.ram,
+          gameDirectory: updated.gamePath,
+          resolutionWidth: updated.resolutionWidth,
+          resolutionHeight: updated.resolutionHeight,
+          fullscreen: updated.fullscreen,
+          javaPath: updated.javaPath,
+          aikarFlags: updated.aikarFlags,
         },
       });
-      if (!res.success) {
-        setLaunchState('idle');
-        setProgressPercent(0);
-        setProgressMessage('');
-      }
+      if (!res.success) reset();
+      refreshInstalledVersions();
     } catch (err) {
-      setLaunchState('idle');
-      setProgressPercent(0);
-      setProgressMessage('');
+      reset();
+      setProblem(String(err));
       appendLog('error', `Başlatma hatası: ${String(err)}`);
     }
+  };
+
+  const handleStop = () => {
+    invoke('stop_game').catch((err) => appendLog('error', String(err)));
   };
 
   const handleOpenFolder = async (folderType: string) => {
@@ -263,6 +315,13 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleUsernameChange = (name: string) => {
+    setUsername(name);
+    const updated = { ...settings, lastUsername: name };
+    setSettings(updated);
+    invoke('save_settings', { newSettings: updated }).catch(() => {});
+  };
+
   const handleInstantThemeChange = async (theme: ThemeId) => {
     const updated: LauncherSettings = { ...settings, theme };
     setSettings(updated);
@@ -275,14 +334,15 @@ export const App: React.FC = () => {
       style={{ backgroundColor: 'var(--bg-base)' }}
       className="h-screen w-screen flex flex-col text-zinc-100 overflow-hidden"
     >
-      <Titlebar activeTab={activeTab} activeTabLabel={TAB_LABELS[activeTab]} />
+      <Titlebar activeTab={activeTab} activeTabLabel={TAB_LABELS[activeTab]} headUrl={headUrl} />
 
       <div className="flex-1 flex min-h-0">
         <Sidebar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           username={username}
-          onUsernameChange={setUsername}
+          onUsernameChange={handleUsernameChange}
+          headUrl={headUrl}
           launchState={launchState}
           disabled={launchState !== 'idle'}
         />
@@ -293,15 +353,21 @@ export const App: React.FC = () => {
               <DashboardTab
                 username={username}
                 selectedVersion={selectedVersion}
-                onSelectVersion={handleSelectVersion}
+                loader={loader}
                 installedVersions={installedVersions}
                 mojangVersions={mojangVersions}
                 settings={settings}
-                systemJava={systemJava}
                 launchState={launchState}
                 progressPercent={progressPercent}
                 progressMessage={progressMessage}
-                onLaunch={handleLaunch}
+                progressStage={progressStage}
+                problem={problem}
+                onDismissProblem={() => setProblem(null)}
+                onSelect={select}
+                onSelectProfile={(id) => select(...toSelection(id))}
+                onPlay={() => launch(selectedVersion, loader)}
+                onPlayProfile={(id) => launch(...toSelection(id))}
+                onStop={handleStop}
                 onOpenFolder={handleOpenFolder}
                 onNavigate={setActiveTab}
               />
@@ -311,9 +377,12 @@ export const App: React.FC = () => {
               <VersionsTab
                 installedVersions={installedVersions}
                 mojangVersions={mojangVersions}
-                selectedVersion={selectedVersion}
-                onSelectVersion={handleSelectVersion}
-                onLaunchVersion={handleLaunch}
+                selectedVersion={selectedProfileId}
+                onSelectVersion={(id) => select(...toSelection(id))}
+                onLaunchVersion={(id) => {
+                  setActiveTab('dashboard');
+                  launch(...toSelection(id));
+                }}
                 launchState={launchState}
               />
             )}
@@ -337,6 +406,8 @@ export const App: React.FC = () => {
               <SettingsTab
                 settings={settings}
                 totalMemMb={totalMemMb}
+                username={username}
+                onUsernameChange={handleUsernameChange}
                 onSave={handleSaveSettings}
                 onReset={handleResetSettings}
                 onInstantThemeChange={handleInstantThemeChange}

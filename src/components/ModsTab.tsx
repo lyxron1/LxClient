@@ -266,7 +266,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ onOpenFolder }) => {
             </span>
           </div>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Devre dışı bırakılan modlar disabled-mods klasörüne taşınır • .jar dosyalarını sürükleyip bırakabilirsiniz
+            Tüm Fabric ve Forge sürümleri aynı mods klasörünü kullanır • .jar dosyalarını sürükleyip bırakabilirsin
           </p>
         </div>
 

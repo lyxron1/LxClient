@@ -1,14 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import { Home, Layers, Package, Image, Terminal, Settings, ArrowLeftRight } from 'lucide-react';
 import { TabId } from '../types';
-
-const STEVE_FALLBACK_URI =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%234a3219' d='M0 0h8v2H0zM0 2h1v1H0zm7 0h1v1H7z'/%3E%3Cpath fill='%23cbb38b' d='M1 2h6v1H1zM0 3h8v3H0z'/%3E%3Cpath fill='%23ffffff' d='M1 4h1v1H1zm4 0h1v1H5z'/%3E%3Cpath fill='%232c1b77' d='M2 4h1v1H2zm4 0h1v1H6z'/%3E%3Cpath fill='%23875638' d='M3 5h2v1H3z'/%3E%3Cpath fill='%23442113' d='M2 6h4v1H2z'/%3E%3Cpath fill='%23875638' d='M1 7h6v1H1z'/%3E%3C/svg%3E";
 
 interface SidebarProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   username: string;
+  headUrl: string;
   onUsernameChange: (name: string) => void;
   launchState: 'idle' | 'preparing' | 'running';
   disabled: boolean;
@@ -27,38 +25,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
   username,
+  headUrl,
   onUsernameChange,
   launchState,
   disabled,
 }) => {
-  const [avatarUrl, setAvatarUrl] = useState<string>(STEVE_FALLBACK_URI);
   const [editingUser, setEditingUser] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const trimmed = username.trim();
-    if (!trimmed) {
-      setAvatarUrl(STEVE_FALLBACK_URI);
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      const primary = `https://mc-heads.net/avatar/${encodeURIComponent(trimmed)}/100`;
-      const secondary = `https://minotar.net/avatar/${encodeURIComponent(trimmed)}/100`;
-
-      const img = new window.Image();
-      img.onload = () => setAvatarUrl(primary);
-      img.onerror = () => {
-        const fb = new window.Image();
-        fb.onload = () => setAvatarUrl(secondary);
-        fb.onerror = () => setAvatarUrl(STEVE_FALLBACK_URI);
-        fb.src = secondary;
-      };
-      img.src = primary;
-    }, 350);
-
-    return () => clearTimeout(timer);
-  }, [username]);
 
   const statusColor =
     launchState === 'running'
@@ -92,19 +65,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Top: Brand Header & Navigation */}
       <div>
         <div className="flex items-center gap-3 px-2 py-2 mb-5">
-          <div className="w-10 h-10 rounded-xl lx-accent-badge flex items-center justify-center shrink-0">
-            <svg viewBox="0 0 512 512" className="w-6 h-6">
-              <path
-                d="M 140 120 L 190 120 L 190 340 L 290 340 L 290 390 L 140 390 Z"
-                fill="currentColor"
-              />
-              <path
-                d="M 350 120 L 285 245 L 325 245 L 250 390 L 375 225 L 330 225 Z"
-                fill="#ffffff"
-                opacity="0.92"
-              />
-            </svg>
-          </div>
+          <img src={headUrl} alt="" className="w-10 h-10 rounded-xl shrink-0 [image-rendering:pixelated]" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-base font-bold tracking-tight text-white">LxClient</span>
@@ -112,7 +73,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 v2.0
               </span>
             </div>
-            <p className="text-[11px] text-zinc-500 truncate">Rust + Tauri Launcher</p>
+            <p className="text-[11px] text-zinc-500 truncate">Minecraft Launcher</p>
           </div>
         </div>
 
@@ -151,7 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex items-center gap-3">
           <div className="relative shrink-0">
             <img
-              src={avatarUrl}
+              src={headUrl}
               alt="Skin"
               className="w-10 h-10 rounded-xl bg-zinc-900 border border-white/10 object-cover"
             />

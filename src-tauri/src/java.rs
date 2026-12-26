@@ -110,7 +110,8 @@ pub fn required_java_major(mc_version: &str, json_java_major: Option<u32>) -> u3
     }
 
     if let Some(major) = json_java_major {
-        return major;
+        // Java 16 desteği bitmiş bir ara sürüm; 17 ile çalışır
+        return if major == 16 { 17 } else { major };
     }
 
     // Parse "1.XX.Y" from version string
@@ -323,26 +324,22 @@ pub async fn ensure_java_runtime(
             if !p.exists() {
                 return Err(format!("Özel Java yolu bulunamadı: {}", trimmed));
             }
-            if let Some(info) = inspect_java_binary(&p) {
-                if info.major != required_major {
+            match inspect_java_binary(&p) {
+                Some(info) if info.major == required_major => return Ok(info),
+                Some(info) => {
                     let _ = app.emit(
                         "launcher-log",
                         LogEvent {
                             log_type: "warn".to_string(),
                             text: format!(
-                                "[Java Uyarısı] Seçili özel Java (Java {}) bu Minecraft sürümü için önerilen Java {} ile uyuşmuyor! Sorun yaşarsanız Ayarlar'dan özel Java yolunu temizleyin.",
+                                "[Java] Özel Java {} bu sürüme uymuyor; Java {} otomatik kullanılacak.",
                                 info.major, required_major
                             ),
                         },
                     );
                 }
-                return Ok(info);
+                None => return Err(format!("Özel Java çalıştırılamadı: {}", trimmed)),
             }
-            return Ok(JavaInfo {
-                major: required_major,
-                raw: "Özel Java".to_string(),
-                path: trimmed.to_string(),
-            });
         }
     }
 
@@ -394,7 +391,13 @@ pub async fn ensure_java_runtime(
         "launcher-download-status",
         format!("Java {} arşivi açılıyor...", required_major),
     );
-    let javaw = extract_zip_normalized(&temp_zip, &target_dir)?;
+    // Yarım kalan bir açma işlemi "kurulu Java" sanılmasın diye önce geçici klasöre
+    let staging = runtimes_dir.join(format!("java-{}.tmp", required_major));
+    let _ = fs::remove_dir_all(&staging);
+    extract_zip_normalized(&temp_zip, &staging)?;
+    let _ = fs::remove_dir_all(&target_dir);
+    fs::rename(&staging, &target_dir).map_err(|e| format!("Java klasörü taşınamadı: {}", e))?;
+    let javaw = find_javaw_in_dir(&target_dir).ok_or_else(|| "javaw.exe bulunamadı".to_string())?;
     let _ = fs::remove_file(&temp_zip);
 
     let _ = app.emit(

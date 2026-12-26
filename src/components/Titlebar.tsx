@@ -6,6 +6,7 @@ import { TabId } from '../types';
 interface TitlebarProps {
   activeTab: TabId;
   activeTabLabel: string;
+  headUrl: string;
 }
 
 const TAB_ICONS: Record<TabId, React.ComponentType<{ className?: string }>> = {
@@ -17,7 +18,7 @@ const TAB_ICONS: Record<TabId, React.ComponentType<{ className?: string }>> = {
   settings: Settings,
 };
 
-export const Titlebar: React.FC<TitlebarProps> = ({ activeTab, activeTabLabel }) => {
+export const Titlebar: React.FC<TitlebarProps> = ({ activeTab, activeTabLabel, headUrl }) => {
   const [isMaximized, setIsMaximized] = useState(false);
   const TabIcon = TAB_ICONS[activeTab];
 
@@ -54,19 +55,7 @@ export const Titlebar: React.FC<TitlebarProps> = ({ activeTab, activeTabLabel })
       className="h-10 shrink-0 flex items-center justify-between px-4 backdrop-blur-md select-none z-40"
     >
       <div data-tauri-drag-region className="flex items-center gap-2.5 text-xs text-zinc-400">
-        <div className="w-5 h-5 rounded-md flex items-center justify-center lx-accent-badge">
-          <svg viewBox="0 0 512 512" className="w-3.5 h-3.5">
-            <path
-              d="M 140 120 L 190 120 L 190 340 L 290 340 L 290 390 L 140 390 Z"
-              fill="currentColor"
-            />
-            <path
-              d="M 350 120 L 285 245 L 325 245 L 250 390 L 375 225 L 330 225 Z"
-              fill="#ffffff"
-              opacity="0.9"
-            />
-          </svg>
-        </div>
+        <img src={headUrl} alt="" className="w-5 h-5 rounded-md [image-rendering:pixelated]" />
         <span className="font-semibold text-zinc-200 tracking-tight">LxClient</span>
         <span className="text-zinc-600">|</span>
         <span className="flex items-center gap-1.5 text-zinc-400">
